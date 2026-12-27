@@ -27,7 +27,10 @@ that talks to a private `rclone rcd` over rclone's remote-control API:
   deletions, and turns a rename into a **server-side move** — so a Google Drive
   document keeps its file ID, sharing and history. bisync's listings are
   patched to match, so the next pull reads the rename as the same file at a new
-  path instead of replaying it as delete + create.
+  path instead of replaying it as delete + create. An upload is recorded with
+  each side's own size and time, which differ on a remote like Google Drive, so
+  pairs that push run bisync with `checkSync` off (its final comparison of the
+  two listings against each other).
 - **Pulling.** rclone offers no way to subscribe to remote changes, so the
   remote is polled with `rclone bisync` every `pull.interval`. This is also the
   safety net for anything the watcher missed.
