@@ -39,6 +39,15 @@ pub fn params(cfg: &PairConfig, mode: Mode) -> Value {
         "maxDelete".into(),
         json!(b.max_delete.unwrap_or(DEFAULT_MAX_DELETE)),
     );
+    // The push engine records each upload in the listings as each side really
+    // holds it, and Drive stamps its own modtime on what it is sent. bisync's
+    // closing check wants the two listings to match each other, so it would
+    // abort the run, then reject the backup `--recover` falls back to, and the
+    // pair could not sync again without a resync. Changes are still found per
+    // side; only that cross-check is off.
+    if cfg.push.enable {
+        p.insert("checkSync".into(), json!("false"));
+    }
     if mode == Mode::Resync {
         p.insert("resync".into(), json!(true));
         p.insert("resyncMode".into(), json!("newer"));
@@ -391,6 +400,14 @@ mod tests {
             "rc does not default this like the CLI does"
         );
         assert!(p.get("_config").is_none(), "FixCase is Drive-only");
+    }
+
+    #[test]
+    fn listings_are_cross_checked_only_when_nothing_pushes() {
+        let mut cfg = pair("\"extraParams\": {}");
+        assert_eq!(params(&cfg, Mode::Normal)["checkSync"], "false");
+        cfg.push.enable = false;
+        assert!(params(&cfg, Mode::Normal).get("checkSync").is_none());
     }
 
     #[test]

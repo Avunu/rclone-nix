@@ -514,7 +514,8 @@ impl Pair {
             Err(e) => {
                 // Most likely the listings are missing: the pair is locked out
                 // or being resynced, and the pass that fixes that covers these.
-                tracing::debug!(pair = %self.cfg.name, error = format!("{e:#}"), "not pushing");
+                // Until then nothing reaches the remote, so say so.
+                tracing::warn!(pair = %self.cfg.name, error = format!("{e:#}"), "local changes not pushed; they wait for a successful pull");
                 self.retry.clear();
             }
         }

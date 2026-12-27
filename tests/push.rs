@@ -3,12 +3,13 @@
 //! directory, where a server-side move is `rename(2)` and so keeps the inode.
 
 use std::fs;
-use std::time::Duration;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use rclone_remotes::ctl::Request;
 
 mod common;
-use common::{Harness, Options, inode, put, read, tree};
+use common::{Harness, Options, inode, put, read, set_mtime, tree};
 
 const PUSH: Options = Options {
     settle: false,
@@ -323,4 +324,69 @@ async fn names_that_need_escaping_survive_every_hop() {
     assert_eq!(inode(&h.remote, "now \"plain\".txt"), Some(ino));
     h.sync_ok().await;
     assert_eq!(inode(&h.remote, "now \"plain\".txt"), Some(ino));
+}
+
+/// The bisync listing of one side (`path1` or `path2`).
+fn listing(h: &Harness, side: &str) -> PathBuf {
+    let suffix = format!(".{side}.lst");
+    fs::read_dir(&h.workdir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().ends_with(&suffix))
+        .expect("the pair has synced")
+}
+
+/// Leave the pair as a push to Google Drive does: Drive stamps its own time on
+/// the upload, so the remote file and the Path2 entry differ from Path1's.
+fn restamp_remote(h: &Harness, rel: &str) {
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_900_000_000);
+    set_mtime(h.remote.join(rel), stamp).unwrap();
+    let path = listing(h, "path2");
+    let name = format!(" \"{rel}\"");
+    let text: String = fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| match line.strip_suffix(&name) {
+            // The modification time is the last field before the name.
+            Some(head) => {
+                let (fields, _) = head.rsplit_once(' ').unwrap();
+                format!("{fields} 2030-03-17T17:46:40.000000000+0000{name}\n")
+            }
+            None => format!("{line}\n"),
+        })
+        .collect();
+    fs::write(path, text).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_that_restamps_uploads_does_not_break_the_next_pull() {
+    let h = synced(&[("note.txt", "v1"), ("other.txt", "other")]).await;
+    restamp_remote(&h, "note.txt");
+
+    h.sync_ok().await;
+    h.sync_ok().await;
+    assert_eq!(read(&h.local, "note.txt").as_deref(), Some("v1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_stuck_on_mismatched_backup_listings_recovers_by_itself() {
+    let h = synced(&[("note.txt", "v1"), ("other.txt", "other")]).await;
+    restamp_remote(&h, "note.txt");
+    // What an aborted run leaves: no current listings, the mismatch in -old.
+    for side in ["path1", "path2"] {
+        let current = listing(&h, side);
+        let mut old = current.clone().into_os_string();
+        old.push("-old");
+        fs::rename(current, old).unwrap();
+    }
+    put(&h.local, "note.txt", "v2, edited while stuck");
+    // Newer than the restamp.
+    let later = SystemTime::UNIX_EPOCH + Duration::from_secs(1_900_000_060);
+    set_mtime(h.local.join("note.txt"), later).unwrap();
+
+    h.sync_ok().await;
+    assert_eq!(
+        read(&h.remote, "note.txt").as_deref(),
+        Some("v2, edited while stuck")
+    );
 }

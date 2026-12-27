@@ -191,6 +191,10 @@ impl<R: Remote> Pusher<R> {
     /// two copies are the same. Where the remote has no size or hash to show
     /// (a native Google Doc) it cannot, and declares a conflict on every edit.
     ///
+    /// Each listing gets what its own side holds, so the two can disagree (Drive
+    /// restamps an upload). That is why bisync runs without `checkSync` when
+    /// pushing is enabled, see [`crate::bisync::params`].
+    ///
     /// `sent` is the local file as it stood before the upload. If it has
     /// changed since, what was sent is unknown and nothing is recorded: the
     /// watcher will push the newer edit anyway. Nor is anything recorded
